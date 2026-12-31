@@ -65,7 +65,7 @@ class MasterBrush:
     kActiveStrokeQuads = 1000
     _template = None  # lists of a freshly initialised instance, built once
 
-    def __init__(self):
+    def __init__(self, *, track_vertices: bool = True):
         # Building the 6000-vertex lists element by element costs ~4 ms and is
         # repeated for every stroke, so copy them from a template instead. The
         # elements are immutable vectors (code replaces them, never mutates
@@ -74,7 +74,11 @@ class MasterBrush:
         if template is None:
             template = MasterBrush._template = MasterBrush._build_template()
         self.m_NumVerts = template["m_NumVerts"]
-        self.m_Vertices = WriteTrackedList(template["m_Vertices"])
+        self.m_Vertices = (
+            WriteTrackedList(template["m_Vertices"])
+            if track_vertices
+            else list(template["m_Vertices"])
+        )
         self.m_Tris = list(template["m_Tris"])
         self.m_Normals = list(template["m_Normals"])
         self.m_UVs = list(template["m_UVs"])

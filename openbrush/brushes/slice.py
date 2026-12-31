@@ -33,6 +33,7 @@ class SliceBrush(GeometryBrush):
             upper_bound_verts_per_knot=self.kVertsInQuad * 2 * 2,
             b_double_sided=False,
         )
+        self._opaque_color_cache = None
 
     def InitBrush(self, desc, localPointerXf: TrTransform):
         super().InitBrush(desc, localPointerXf)
@@ -156,7 +157,16 @@ class SliceBrush(GeometryBrush):
         v: float,
         w: float,
     ) -> None:
-        color = Color32(self.m_Color.r, self.m_Color.g, self.m_Color.b, 255)
+        c = self.m_Color
+        if c.a == 255:
+            color = c
+        else:
+            cache = self._opaque_color_cache
+            if cache is not None and cache[0] is c:
+                color = cache[1]
+            else:
+                color = Color32(c.r, c.g, c.b, 255)
+                self._opaque_color_cache = (c, color)
         uvw = Vec3(u, v, w)
         i = k.iVert + k.nVert
         k.nVert += 1

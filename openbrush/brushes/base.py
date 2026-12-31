@@ -24,8 +24,40 @@ METERS_TO_UNITS = 10.0
 UNITS_TO_METERS = 0.1
 
 
+try:
+    import cython
+    _CYTHON_COMPILED = cython.compiled
+except ImportError:
+    _CYTHON_COMPILED = False
+
+try:
+    from .._cy_accel import (
+        compute_surface_frame_new_cy as _compute_surface_frame_new_cy,
+        compute_tangent_space_for_quads_cy as _compute_tangent_space_for_quads_cy,
+        mirror_quad_face_cy as _mirror_quad_face_cy,
+        mirror_tangents_cy as _mirror_tangents_cy,
+    )
+except ImportError:
+    _compute_surface_frame_new_cy = None
+    _compute_tangent_space_for_quads_cy = None
+    _mirror_quad_face_cy = None
+    _mirror_tangents_cy = None
+
+_F32_STRUCT = struct.Struct("<f")
+_pack_f32 = _F32_STRUCT.pack
+_unpack_f32 = _F32_STRUCT.unpack
+_D_STRUCT = struct.Struct("<d")
+_pack_d = _D_STRUCT.pack
+_unpack_d = _D_STRUCT.unpack
+_Q_STRUCT = struct.Struct("<q")
+_pack_q = _Q_STRUCT.pack
+_unpack_q = _Q_STRUCT.unpack
+
+
 def _f32(x: float) -> float:
-    return struct.unpack("<f", struct.pack("<f", float(x)))[0]
+    if _CYTHON_COMPILED:
+        return _c_f32(x)
+    return _unpack_f32(_pack_f32(x))[0]
 
 
 def _ieee_inv(x: float) -> float:
@@ -285,6 +317,8 @@ class BaseBrushScript:
     def ComputeSurfaceFrameNew(
         vPreferredR: Vec3, nMove: Vec3, ori: Quat
     ) -> Tuple[Vec3, Vec3]:
+        if _compute_surface_frame_new_cy is not None:
+            return _compute_surface_frame_new_cy(vPreferredR, nMove, ori)
         nPointerF = ori * Vec3.forward
         nPointerU = ori * Vec3.up
 
@@ -306,9 +340,9 @@ class BaseBrushScript:
     def _SetExponent(x: float, exp: int) -> float:
         exp_mask = ((1 << 11) - 1) << 52
         exp_bits = ((exp + 1023) << 52) & exp_mask
-        bits = struct.unpack("<q", struct.pack("<d", float(x)))[0]
+        bits = _unpack_q(_pack_d(x))[0]
         bits = (bits & ~exp_mask) | exp_bits
-        return struct.unpack("<d", struct.pack("<q", bits))[0]
+        return _unpack_d(_pack_q(bits))[0]
 
     @staticmethod
     def HashFloat01(f: float) -> float:
@@ -321,6 +355,9 @@ class BaseBrushScript:
 
     @staticmethod
     def MirrorQuadFace(array: List[Any], index: int):
+        if _mirror_quad_face_cy is not None:
+            _mirror_quad_face_cy(array, index)
+            return
         dst = index + 6
         array[dst] = array[index]
         array[dst + 1] = array[index + 2]
@@ -333,6 +370,9 @@ class BaseBrushScript:
 
     @staticmethod
     def MirrorTangents(array: List[Vec4], index: int):
+        if _mirror_tangents_cy is not None:
+            _mirror_tangents_cy(array, index)
+            return
         BaseBrushScript.MirrorQuadFace(array, index)
         dst = index + 6
         for i in range(6):
@@ -373,6 +413,18 @@ class BaseBrushScript:
         hold the tangents a full pass would give them, so the result equals a
         full pass while their inputs are unchanged.
         """
+        if _compute_tangent_space_for_quads_cy is not None:
+            _compute_tangent_space_for_quads_cy(
+                aVertices,
+                aUVs,
+                aNormals,
+                aTangents,
+                stride,
+                iVert0,
+                iVert1,
+                iVert0 if iStart is None else iStart,
+            )
+            return
         # See http://www.terathon.com/code/tangent.html
         for iCur in range(iVert0 if iStart is None else iStart, iVert1, stride):
             n023 = aNormals[iCur]

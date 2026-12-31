@@ -220,18 +220,17 @@ class TetraBrush(GeometryBrush):
         i = k.iVert + k.nVert
         k.nVert += 1
         tan4 = Vec4(tan.x, tan.y, tan.z, 1.0)
-        col = Color32(c.r, c.g, c.b, c.a)
         geom = self.m_geometry
         if i == len(geom.m_Vertices):
             geom.m_Vertices.append(v)
             geom.m_Normals.append(n)
-            geom.m_Colors.append(col)
+            geom.m_Colors.append(c)
             geom.m_Tangents.append(tan4)
             geom.m_Texcoord0.v2.append(uv)
         else:
             geom.m_Vertices[i] = v
             geom.m_Normals[i] = n
-            geom.m_Colors[i] = col
+            geom.m_Colors[i] = c
             geom.m_Tangents[i] = tan4
             geom.m_Texcoord0.v2[i] = uv
 

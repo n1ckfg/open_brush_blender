@@ -20,6 +20,21 @@ from ..math3d import (
 from .base import METERS_TO_UNITS
 from .geometry_brush import GeometryBrush, Knot
 
+try:
+    from .._cy_accel import (
+        tube_make_cap_verts_cy as _tube_cap_cy,
+        tube_make_closed_circle_hard_cy as _tube_hard_cy,
+        tube_make_closed_circle_soft_cy as _tube_soft_cy,
+        tube_modify_silhouette_segment_cy as _tube_silhouette_cy,
+        tube_stretch_uvs_segment_cy as _tube_stretch_cy,
+    )
+except ImportError:
+    _tube_cap_cy = None
+    _tube_hard_cy = None
+    _tube_soft_cy = None
+    _tube_silhouette_cy = None
+    _tube_stretch_cy = None
+
 TWOPI = 2.0 * math.pi
 
 
@@ -447,6 +462,13 @@ class TubeBrush(GeometryBrush):
             knotSegmentStart = knotPastSegmentEnd
 
     def ModifyStretchUVsOfSegment(self, initialSegmentKnot: int) -> int:
+        if _tube_stretch_cy is not None:
+            return _tube_stretch_cy(
+                self.m_knots,
+                self.m_geometry,
+                initialSegmentKnot,
+                bool(self.m_Desc.m_TubeStoreRadiusInTexcoord0Z),
+            )
         totalNumKnots = 0
         endSegmentKnot = initialSegmentKnot
         while endSegmentKnot < len(self.m_knots):
@@ -491,6 +513,24 @@ class TubeBrush(GeometryBrush):
             knotSegmentStart = knotPastSegmentEnd
 
     def ModifySilhouetteOfSegment(self, initialSegmentKnot: int) -> int:
+        if _tube_silhouette_cy is not None:
+            petalAmtCacheValue = (
+                self.m_PetalDisplacementAmt * self.POINTER_TO_LOCAL * self.m_BaseSize_PS
+            )
+            return _tube_silhouette_cy(
+                self,
+                self.m_knots,
+                self.m_geometry,
+                self.m_Displacements,
+                initialSegmentKnot,
+                self.m_ShapeModifier,
+                self.m_EndCaps,
+                self.m_VertsInCap,
+                self.m_VertsInClosedCircle,
+                self.m_TaperScalar,
+                petalAmtCacheValue,
+                self.m_PetalDisplacementExp,
+            )
         totalLength = 0.0
         endSegmentKnot = initialSegmentKnot
         while endSegmentKnot < len(self.m_knots):
@@ -592,6 +632,14 @@ class TubeBrush(GeometryBrush):
         rt: Vec3,
         fwd: Vec3,
     ):
+        if _tube_cap_cy is not None:
+            _tube_cap_cy(
+                k, self.m_geometry, self.m_Displacements, self.m_ShapeModifier,
+                numPoints, tip, circleCenter, radius,
+                u0, v0, v1, uRate, up, rt, fwd,
+                self.m_Color, self.m_HardEdges,
+            )
+            return
         diagonal = ((circleCenter + up * radius) - tip).magnitude
         u = u0 + uRate * diagonal
         fwdNormal = (
@@ -643,6 +691,12 @@ class TubeBrush(GeometryBrush):
         v0: float,
         v1: float,
     ):
+        if _tube_soft_cy is not None:
+            _tube_soft_cy(
+                k, self.m_geometry, self.m_Displacements, self.m_ShapeModifier,
+                center, radius, numPoints, up, rt, fwd, u, v0, v1, self.m_Color,
+            )
+            return
         numVerts = numPoints + 1
         for i in range(numVerts):
             t = float(i) / float(numVerts - 1)
@@ -667,6 +721,12 @@ class TubeBrush(GeometryBrush):
         v0: float,
         v1: float,
     ):
+        if _tube_hard_cy is not None:
+            _tube_hard_cy(
+                k, self.m_geometry, self.m_Displacements, self.m_ShapeModifier,
+                center, radius, numPoints, up, rt, fwd, u, v0, v1, self.m_Color,
+            )
+            return
         for i in range(numPoints):
             t = float(i) / float(numPoints)
             theta = 0.0 if t == 0.0 else TWOPI * t
@@ -770,24 +830,24 @@ class TubeBrush(GeometryBrush):
     ):
         i = k.iVert + k.nVert
         k.nVert += 1
-        uv3 = Vec3(uv.x, uv.y, radius)
-        tan4 = Vec4(tan.x, tan.y, tan.z, 1.0)
         geom = self.m_geometry
-        use_v3_uv0 = geom.m_Layout.texcoord0.size == 3
+        layout = geom.m_Layout
+        use_v3_uv0 = layout.texcoord0.size == 3
+        use_tangents = layout.bUseTangents
         if i >= len(geom.m_Vertices):
             self._ensure_vert_capacity(geom, i)
             geom.m_Vertices.append(v)
-            if geom.m_Layout.bUseNormals:
+            if layout.bUseNormals:
                 geom.m_Normals.append(n)
-            if geom.m_Layout.bUseColors:
-                geom.m_Colors.append(Color32(c.r, c.g, c.b, c.a))
+            if layout.bUseColors:
+                geom.m_Colors.append(c)
             if use_v3_uv0:
-                geom.m_Texcoord0.v3.append(uv3)
+                geom.m_Texcoord0.v3.append(Vec3(uv.x, uv.y, radius))
             else:
                 geom.m_Texcoord0.v2.append(uv)
-            if geom.m_Layout.bUseTangents:
-                geom.m_Tangents.append(tan4)
-            info1 = geom.m_Layout.texcoord1
+            if use_tangents:
+                geom.m_Tangents.append(Vec4(tan.x, tan.y, tan.z, 1.0))
+            info1 = layout.texcoord1
             if info1.size == 2:
                 geom.m_Texcoord1.v2.append(Vec2.zero)
             elif info1.size == 3:
@@ -796,16 +856,16 @@ class TubeBrush(GeometryBrush):
                 geom.m_Texcoord1.v4.append(Vec4(0.0, 0.0, 0.0, 0.0))
         else:
             geom.m_Vertices[i] = v
-            if geom.m_Layout.bUseNormals:
+            if layout.bUseNormals:
                 geom.m_Normals[i] = n
-            if geom.m_Layout.bUseColors:
-                geom.m_Colors[i] = Color32(c.r, c.g, c.b, c.a)
+            if layout.bUseColors:
+                geom.m_Colors[i] = c
             if use_v3_uv0:
-                geom.m_Texcoord0.v3[i] = uv3
+                geom.m_Texcoord0.v3[i] = Vec3(uv.x, uv.y, radius)
             else:
                 geom.m_Texcoord0.v2[i] = uv
-            if geom.m_Layout.bUseTangents:
-                geom.m_Tangents[i] = tan4
+            if use_tangents:
+                geom.m_Tangents[i] = Vec4(tan.x, tan.y, tan.z, 1.0)
 
     def AppendTri(self, k: Knot, t0: int, t1: int, t2: int):
         i = (k.iTri + k.nTri) * 3

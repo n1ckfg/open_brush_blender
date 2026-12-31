@@ -15,6 +15,48 @@ K_EPSILON = 1.0e-5
 DEG2RAD = math.pi / 180.0
 RAD2DEG = 180.0 / math.pi
 
+_new = object.__new__
+
+
+def _set_class_const(cls, name: str, value) -> None:
+    try:
+        setattr(cls, name, value)
+    except TypeError:
+        _c_set_type_attr(cls, name.encode("ascii"), value)
+
+
+def _vec2(x: float, y: float) -> "Vec2":
+    v = Vec2.__new__(Vec2)
+    v.x = x
+    v.y = y
+    return v
+
+
+def _vec3(x: float, y: float, z: float) -> "Vec3":
+    v = Vec3.__new__(Vec3)
+    v.x = x
+    v.y = y
+    v.z = z
+    return v
+
+
+def _vec4(x: float, y: float, z: float, w: float) -> "Vec4":
+    v = Vec4.__new__(Vec4)
+    v.x = x
+    v.y = y
+    v.z = z
+    v.w = w
+    return v
+
+
+def _quat(x: float, y: float, z: float, w: float) -> "Quat":
+    q = Quat.__new__(Quat)
+    q.x = x
+    q.y = y
+    q.z = z
+    q.w = w
+    return q
+
 
 def clamp(x: float, lo: float, hi: float) -> float:
     if x < lo:
@@ -72,28 +114,52 @@ class Vec2:
         return (self.x, self.y)[i]
 
     def __add__(self, o: "Vec2") -> "Vec2":
-        return Vec2(self.x + o.x, self.y + o.y)
+        if not isinstance(self, Vec2) or not isinstance(o, Vec2):
+            return NotImplemented
+        return _vec2(self.x + o.x, self.y + o.y)
 
     def __sub__(self, o: "Vec2") -> "Vec2":
-        return Vec2(self.x - o.x, self.y - o.y)
+        if not isinstance(self, Vec2) or not isinstance(o, Vec2):
+            return NotImplemented
+        return _vec2(self.x - o.x, self.y - o.y)
 
-    def __mul__(self, s: float) -> "Vec2":
+    def __mul__(self, s):
+        ts = type(s)
+        if ts is float or ts is int:
+            return _vec2(self.x * s, self.y * s)
         if isinstance(s, Vec2):
-            return Vec2(self.x * s.x, self.y * s.y)
-        return Vec2(self.x * s, self.y * s)
+            return _vec2(self.x * s.x, self.y * s.y)
+        if isinstance(s, (int, float)):
+            return Vec2(self.x * s, self.y * s)
+        return NotImplemented
 
-    __rmul__ = __mul__
+    def __rmul__(self, s):
+        ts = type(s)
+        if ts is float or ts is int:
+            return _vec2(self.x * s, self.y * s)
+        if isinstance(s, (int, float)):
+            return Vec2(self.x * s, self.y * s)
+        return NotImplemented
 
     def __truediv__(self, s: float) -> "Vec2":
-        return Vec2(self.x / s, self.y / s)
+        if not isinstance(self, Vec2):
+            return NotImplemented
+        ts = type(s)
+        if ts is float or ts is int:
+            return _vec2(self.x / s, self.y / s)
+        if isinstance(s, (int, float)):
+            return Vec2(self.x / s, self.y / s)
+        return NotImplemented
 
     def __neg__(self) -> "Vec2":
-        return Vec2(-self.x, -self.y)
+        return _vec2(-self.x, -self.y)
 
     def __eq__(self, o: object) -> bool:
         if not isinstance(o, Vec2):
             return NotImplemented
-        return (self - o).sqr_magnitude < 9.99999944e-11
+        dx = self.x - o.x
+        dy = self.y - o.y
+        return (dx * dx + dy * dy) < 9.99999944e-11
 
     def __hash__(self):
         return hash((self.x, self.y))
@@ -104,14 +170,16 @@ class Vec2:
 
     @property
     def magnitude(self) -> float:
-        return math.sqrt(self.sqr_magnitude)
+        return math.sqrt(self.x * self.x + self.y * self.y)
 
     @property
     def normalized(self) -> "Vec2":
-        m = self.magnitude
+        x = self.x
+        y = self.y
+        m = math.sqrt(x * x + y * y)
         if m > 1e-5:
-            return Vec2(self.x / m, self.y / m)
-        return Vec2(0.0, 0.0)
+            return _vec2(x / m, y / m)
+        return _vec2(0.0, 0.0)
 
     def set(self, x: float, y: float) -> "Vec2":
         return Vec2(x, y)
@@ -123,11 +191,11 @@ class Vec2:
     @staticmethod
     def lerp(a: "Vec2", b: "Vec2", t: float) -> "Vec2":
         t = clamp01(t)
-        return Vec2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+        return _vec2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
 
 
-Vec2.zero = Vec2(0.0, 0.0)
-Vec2.one = Vec2(1.0, 1.0)
+_set_class_const(Vec2, "zero", Vec2(0.0, 0.0))
+_set_class_const(Vec2, "one", Vec2(1.0, 1.0))
 
 
 class Vec3:
@@ -150,28 +218,53 @@ class Vec3:
         return (self.x, self.y, self.z)[i]
 
     def __add__(self, o: "Vec3") -> "Vec3":
-        return Vec3(self.x + o.x, self.y + o.y, self.z + o.z)
+        if not isinstance(self, Vec3) or not isinstance(o, Vec3):
+            return NotImplemented
+        return _vec3(self.x + o.x, self.y + o.y, self.z + o.z)
 
     def __sub__(self, o: "Vec3") -> "Vec3":
-        return Vec3(self.x - o.x, self.y - o.y, self.z - o.z)
+        if not isinstance(self, Vec3) or not isinstance(o, Vec3):
+            return NotImplemented
+        return _vec3(self.x - o.x, self.y - o.y, self.z - o.z)
 
-    def __mul__(self, s: Union[float, "Vec3"]) -> "Vec3":
+    def __mul__(self, s):
+        ts = type(s)
+        if ts is float or ts is int:
+            return _vec3(self.x * s, self.y * s, self.z * s)
         if isinstance(s, Vec3):
-            return Vec3(self.x * s.x, self.y * s.y, self.z * s.z)
-        return Vec3(self.x * s, self.y * s, self.z * s)
+            return _vec3(self.x * s.x, self.y * s.y, self.z * s.z)
+        if isinstance(s, (int, float)):
+            return Vec3(self.x * s, self.y * s, self.z * s)
+        return NotImplemented
 
-    __rmul__ = __mul__
+    def __rmul__(self, s):
+        ts = type(s)
+        if ts is float or ts is int:
+            return _vec3(self.x * s, self.y * s, self.z * s)
+        if isinstance(s, (int, float)):
+            return Vec3(self.x * s, self.y * s, self.z * s)
+        return NotImplemented
 
     def __truediv__(self, s: float) -> "Vec3":
-        return Vec3(self.x / s, self.y / s, self.z / s)
+        if not isinstance(self, Vec3):
+            return NotImplemented
+        ts = type(s)
+        if ts is float or ts is int:
+            return _vec3(self.x / s, self.y / s, self.z / s)
+        if isinstance(s, (int, float)):
+            return Vec3(self.x / s, self.y / s, self.z / s)
+        return NotImplemented
 
     def __neg__(self) -> "Vec3":
-        return Vec3(-self.x, -self.y, -self.z)
+        return _vec3(-self.x, -self.y, -self.z)
 
     def __eq__(self, o: object) -> bool:
         if not isinstance(o, Vec3):
             return NotImplemented
-        return (self - o).sqr_magnitude < 9.99999944e-11
+        dx = self.x - o.x
+        dy = self.y - o.y
+        dz = self.z - o.z
+        return (dx * dx + dy * dy + dz * dz) < 9.99999944e-11
 
     def __hash__(self):
         return hash((self.x, self.y, self.z))
@@ -182,14 +275,17 @@ class Vec3:
 
     @property
     def magnitude(self) -> float:
-        return math.sqrt(self.sqr_magnitude)
+        return math.sqrt(self.x * self.x + self.y * self.y + self.z * self.z)
 
     @property
     def normalized(self) -> "Vec3":
-        m = self.magnitude
+        x = self.x
+        y = self.y
+        z = self.z
+        m = math.sqrt(x * x + y * y + z * z)
         if m > 1e-5:
-            return Vec3(self.x / m, self.y / m, self.z / m)
-        return Vec3(0.0, 0.0, 0.0)
+            return _vec3(x / m, y / m, z / m)
+        return _vec3(0.0, 0.0, 0.0)
 
     def with_x(self, x: float) -> "Vec3":
         return Vec3(x, self.y, self.z)
@@ -206,7 +302,7 @@ class Vec3:
 
     @staticmethod
     def cross(a: "Vec3", b: "Vec3") -> "Vec3":
-        return Vec3(
+        return _vec3(
             a.y * b.z - a.z * b.y,
             a.z * b.x - a.x * b.z,
             a.x * b.y - a.y * b.x,
@@ -214,12 +310,15 @@ class Vec3:
 
     @staticmethod
     def distance(a: "Vec3", b: "Vec3") -> float:
-        return (a - b).magnitude
+        dx = a.x - b.x
+        dy = a.y - b.y
+        dz = a.z - b.z
+        return math.sqrt(dx * dx + dy * dy + dz * dz)
 
     @staticmethod
     def lerp(a: "Vec3", b: "Vec3", t: float) -> "Vec3":
         t = clamp01(t)
-        return Vec3(
+        return _vec3(
             a.x + (b.x - a.x) * t,
             a.y + (b.y - a.y) * t,
             a.z + (b.z - a.z) * t,
@@ -227,56 +326,70 @@ class Vec3:
 
     @staticmethod
     def lerp_unclamped(a: "Vec3", b: "Vec3", t: float) -> "Vec3":
-        return a + (b - a) * t
+        return _vec3(
+            a.x + (b.x - a.x) * t,
+            a.y + (b.y - a.y) * t,
+            a.z + (b.z - a.z) * t,
+        )
 
     @staticmethod
     def slerp(a: "Vec3", b: "Vec3", t: float) -> "Vec3":
         """Spherical interpolation, matching Unity's Vector3.Slerp semantics."""
         t = clamp01(t)
-        mag_a = a.magnitude
-        mag_b = b.magnitude
+        ax, ay, az = a.x, a.y, a.z
+        bx, by, bz = b.x, b.y, b.z
+        mag_a = math.sqrt(ax * ax + ay * ay + az * az)
+        mag_b = math.sqrt(bx * bx + by * by + bz * bz)
         if mag_a < 1e-5 or mag_b < 1e-5:
-            return a + (b - a) * t
-        dot = Vec3.dot(a, b) / (mag_a * mag_b)
+            return _vec3(ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t)
+        dot = (ax * bx + ay * by + az * bz) / (mag_a * mag_b)
         dot = clamp(dot, -1.0, 1.0)
         if dot > 0.99995:
-            return a + (b - a) * t
+            return _vec3(ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t)
         if dot < -0.99995:
             # Antipodal; Unity's behavior is unstable here, fall back to lerp.
-            return a + (b - a) * t
+            return _vec3(ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t)
         theta = math.acos(dot)
         sin_theta = math.sin(theta)
         if abs(sin_theta) < 1e-6:
-            return a + (b - a) * t
+            return _vec3(ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t)
         w1 = math.sin((1.0 - t) * theta) / sin_theta
         w2 = math.sin(t * theta) / sin_theta
         mag = mag_a + (mag_b - mag_a) * t
-        return (a * (w1 / mag_a) + b * (w2 / mag_b)) * mag
+        s1 = w1 / mag_a
+        s2 = w2 / mag_b
+        return _vec3(
+            (ax * s1 + bx * s2) * mag,
+            (ay * s1 + by * s2) * mag,
+            (az * s1 + bz * s2) * mag,
+        )
 
     @staticmethod
     def scale(a: "Vec3", b: "Vec3") -> "Vec3":
-        return Vec3(a.x * b.x, a.y * b.y, a.z * b.z)
+        return _vec3(a.x * b.x, a.y * b.y, a.z * b.z)
 
     @staticmethod
     def angle(from_v: "Vec3", to_v: "Vec3") -> float:
         """Unity Vector3.Angle: unsigned angle in degrees."""
-        denom = math.sqrt(from_v.sqr_magnitude * to_v.sqr_magnitude)
+        fx, fy, fz = from_v.x, from_v.y, from_v.z
+        tx, ty, tz = to_v.x, to_v.y, to_v.z
+        denom = math.sqrt((fx * fx + fy * fy + fz * fz) * (tx * tx + ty * ty + tz * tz))
         if denom < 1e-15:
             return 0.0
-        dot = clamp(Vec3.dot(from_v, to_v) / denom, -1.0, 1.0)
+        dot = clamp((fx * tx + fy * ty + fz * tz) / denom, -1.0, 1.0)
         return math.acos(dot) * RAD2DEG
 
     Angle = angle
 
 
-Vec3.zero = Vec3(0.0, 0.0, 0.0)
-Vec3.one = Vec3(1.0, 1.0, 1.0)
-Vec3.up = Vec3(0.0, 1.0, 0.0)
-Vec3.down = Vec3(0.0, -1.0, 0.0)
-Vec3.forward = Vec3(0.0, 0.0, 1.0)
-Vec3.back = Vec3(0.0, 0.0, -1.0)
-Vec3.right = Vec3(1.0, 0.0, 0.0)
-Vec3.left = Vec3(-1.0, 0.0, 0.0)
+_set_class_const(Vec3, "zero", Vec3(0.0, 0.0, 0.0))
+_set_class_const(Vec3, "one", Vec3(1.0, 1.0, 1.0))
+_set_class_const(Vec3, "up", Vec3(0.0, 1.0, 0.0))
+_set_class_const(Vec3, "down", Vec3(0.0, -1.0, 0.0))
+_set_class_const(Vec3, "forward", Vec3(0.0, 0.0, 1.0))
+_set_class_const(Vec3, "back", Vec3(0.0, 0.0, -1.0))
+_set_class_const(Vec3, "right", Vec3(1.0, 0.0, 0.0))
+_set_class_const(Vec3, "left", Vec3(-1.0, 0.0, 0.0))
 
 
 class Vec4:
@@ -301,26 +414,52 @@ class Vec4:
         return (self.x, self.y, self.z, self.w)[i]
 
     def __add__(self, o: "Vec4") -> "Vec4":
-        return Vec4(self.x + o.x, self.y + o.y, self.z + o.z, self.w + o.w)
+        if not isinstance(self, Vec4) or not isinstance(o, Vec4):
+            return NotImplemented
+        return _vec4(self.x + o.x, self.y + o.y, self.z + o.z, self.w + o.w)
 
     def __sub__(self, o: "Vec4") -> "Vec4":
-        return Vec4(self.x - o.x, self.y - o.y, self.z - o.z, self.w - o.w)
+        if not isinstance(self, Vec4) or not isinstance(o, Vec4):
+            return NotImplemented
+        return _vec4(self.x - o.x, self.y - o.y, self.z - o.z, self.w - o.w)
 
-    def __mul__(self, s: float) -> "Vec4":
-        return Vec4(self.x * s, self.y * s, self.z * s, self.w * s)
+    def __mul__(self, s):
+        ts = type(s)
+        if ts is float or ts is int:
+            return _vec4(self.x * s, self.y * s, self.z * s, self.w * s)
+        if isinstance(s, (int, float)):
+            return Vec4(self.x * s, self.y * s, self.z * s, self.w * s)
+        return NotImplemented
 
-    __rmul__ = __mul__
+    def __rmul__(self, s):
+        ts = type(s)
+        if ts is float or ts is int:
+            return _vec4(self.x * s, self.y * s, self.z * s, self.w * s)
+        if isinstance(s, (int, float)):
+            return Vec4(self.x * s, self.y * s, self.z * s, self.w * s)
+        return NotImplemented
 
     def __truediv__(self, s: float) -> "Vec4":
-        return Vec4(self.x / s, self.y / s, self.z / s, self.w / s)
+        if not isinstance(self, Vec4):
+            return NotImplemented
+        ts = type(s)
+        if ts is float or ts is int:
+            return _vec4(self.x / s, self.y / s, self.z / s, self.w / s)
+        if isinstance(s, (int, float)):
+            return Vec4(self.x / s, self.y / s, self.z / s, self.w / s)
+        return NotImplemented
 
     def __neg__(self) -> "Vec4":
-        return Vec4(-self.x, -self.y, -self.z, -self.w)
+        return _vec4(-self.x, -self.y, -self.z, -self.w)
 
     def __eq__(self, o: object) -> bool:
         if not isinstance(o, Vec4):
             return NotImplemented
-        return (self - o).sqr_magnitude < 9.99999944e-11
+        dx = self.x - o.x
+        dy = self.y - o.y
+        dz = self.z - o.z
+        dw = self.w - o.w
+        return (dx * dx + dy * dy + dz * dz + dw * dw) < 9.99999944e-11
 
     def __hash__(self):
         return hash((self.x, self.y, self.z, self.w))
@@ -344,8 +483,8 @@ class Vec4:
         return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
 
 
-Vec4.zero = Vec4(0.0, 0.0, 0.0, 0.0)
-Vec4.one = Vec4(1.0, 1.0, 1.0, 1.0)
+_set_class_const(Vec4, "zero", Vec4(0.0, 0.0, 0.0, 0.0))
+_set_class_const(Vec4, "one", Vec4(1.0, 1.0, 1.0, 1.0))
 
 
 class Quat:
@@ -367,7 +506,7 @@ class Quat:
         yield self.w
 
     def __neg__(self) -> "Quat":
-        return Quat(-self.x, -self.y, -self.z, -self.w)
+        return _quat(-self.x, -self.y, -self.z, -self.w)
 
     def __eq__(self, o: object) -> bool:
         if not isinstance(o, Quat):
@@ -376,8 +515,39 @@ class Quat:
         return Quat.dot(self, o) > 0.999999
 
     def __mul__(self, other):
+        if not isinstance(self, Quat):
+            return NotImplemented
+        if type(other) is Vec3:
+            sx, sy, sz, sw = self.x, self.y, self.z, self.w
+            x2 = sx * 2.0
+            y2 = sy * 2.0
+            z2 = sz * 2.0
+            xx = sx * x2
+            yy = sy * y2
+            zz = sz * z2
+            xy = sx * y2
+            xz = sx * z2
+            yz = sy * z2
+            wx = sw * x2
+            wy = sw * y2
+            wz = sw * z2
+            ox, oy, oz = other.x, other.y, other.z
+            return _vec3(
+                (1.0 - (yy + zz)) * ox + (xy - wz) * oy + (xz + wy) * oz,
+                (xy + wz) * ox + (1.0 - (xx + zz)) * oy + (yz - wx) * oz,
+                (xz - wy) * ox + (yz + wx) * oy + (1.0 - (xx + yy)) * oz,
+            )
+        if type(other) is Quat:
+            sx, sy, sz, sw = self.x, self.y, self.z, self.w
+            ox, oy, oz, ow = other.x, other.y, other.z, other.w
+            return _quat(
+                sw * ox + sx * ow + sy * oz - sz * oy,
+                sw * oy + sy * ow + sz * ox - sx * oz,
+                sw * oz + sz * ow + sx * oy - sy * ox,
+                sw * ow - sx * ox - sy * oy - sz * oz,
+            )
         if isinstance(other, Quat):
-            return Quat(
+            return _quat(
                 self.w * other.x + self.x * other.w + self.y * other.z - self.z * other.y,
                 self.w * other.y + self.y * other.w + self.z * other.x - self.x * other.z,
                 self.w * other.z + self.z * other.w + self.x * other.y - self.y * other.x,
@@ -396,7 +566,7 @@ class Quat:
             wx = self.w * x2
             wy = self.w * y2
             wz = self.w * z2
-            return Vec3(
+            return _vec3(
                 (1.0 - (yy + zz)) * other.x + (xy - wz) * other.y + (xz + wy) * other.z,
                 (xy + wz) * other.x + (1.0 - (xx + zz)) * other.y + (yz - wx) * other.z,
                 (xz - wy) * other.x + (yz + wx) * other.y + (1.0 - (xx + yy)) * other.z,
@@ -409,28 +579,30 @@ class Quat:
 
     @property
     def magnitude(self) -> float:
-        return math.sqrt(self.sqr_magnitude)
+        return math.sqrt(self.x * self.x + self.y * self.y + self.z * self.z + self.w * self.w)
 
     @property
     def normalized(self) -> "Quat":
-        m = self.magnitude
+        x, y, z, w = self.x, self.y, self.z, self.w
+        m = math.sqrt(x * x + y * y + z * z + w * w)
         if m < 1e-5:
-            return Quat(0.0, 0.0, 0.0, 1.0)
-        return Quat(self.x / m, self.y / m, self.z / m, self.w / m)
+            return _quat(0.0, 0.0, 0.0, 1.0)
+        return _quat(x / m, y / m, z / m, w / m)
 
     @property
     def im(self) -> Vec3:
-        return Vec3(self.x, self.y, self.z)
+        return _vec3(self.x, self.y, self.z)
 
     def negated(self) -> "Quat":
         return -self
 
     def true_inverse(self) -> "Quat":
-        sqr = self.sqr_magnitude
+        x, y, z, w = self.x, self.y, self.z, self.w
+        sqr = x * x + y * y + z * z + w * w
         if sqr == 0.0:
-            return Quat(0.0, 0.0, 0.0, 1.0)
+            return _quat(0.0, 0.0, 0.0, 1.0)
         f = 1.0 / sqr
-        return Quat(-self.x * f, -self.y * f, -self.z * f, self.w * f)
+        return _quat(-x * f, -y * f, -z * f, w * f)
 
     inverse = true_inverse
 
@@ -474,14 +646,14 @@ class Quat:
         a = axis.normalized
         half = angle_degrees * DEG2RAD * 0.5
         s = math.sin(half)
-        return Quat(a.x * s, a.y * s, a.z * s, math.cos(half))
+        return _quat(a.x * s, a.y * s, a.z * s, math.cos(half))
 
     @staticmethod
     def axis_angle(axis: Vec3, angle_radians: float) -> "Quat":
         a = axis.normalized
         half = angle_radians * 0.5
         s = math.sin(half)
-        return Quat(a.x * s, a.y * s, a.z * s, math.cos(half))
+        return _quat(a.x * s, a.y * s, a.z * s, math.cos(half))
 
     @staticmethod
     def angle_axis_rad(angle_radians: float, axis: Vec3) -> "Quat":
@@ -518,7 +690,10 @@ class Quat:
             w = (m10 - m01) * s
             x = (m02 + m20) * s
             y = (m12 + m21) * s
-        return Quat(x, y, z, w).normalized
+        m = math.sqrt(x * x + y * y + z * z + w * w)
+        if m < 1e-5:
+            return _quat(0.0, 0.0, 0.0, 1.0)
+        return _quat(x / m, y / m, z / m, w / m)
 
     @staticmethod
     def look_rotation(forward: Vec3, upwards: Vec3 = Vec3.up) -> "Quat":
@@ -546,17 +721,23 @@ class Quat:
         a = from_v.normalized
         b = to_v.normalized
         if a.sqr_magnitude < 1e-10 or b.sqr_magnitude < 1e-10:
-            return Quat(0.0, 0.0, 0.0, 1.0)
-        dot = clamp(Vec3.dot(a, b), -1.0, 1.0)
+            return _quat(0.0, 0.0, 0.0, 1.0)
+        dot = clamp(a.x * b.x + a.y * b.y + a.z * b.z, -1.0, 1.0)
         if dot > 0.999999:
-            return Quat(0.0, 0.0, 0.0, 1.0)
+            return _quat(0.0, 0.0, 0.0, 1.0)
         if dot < -0.999999:
             axis = Vec3.cross(Vec3.right, a)
             if axis.sqr_magnitude < 1e-10:
                 axis = Vec3.cross(Vec3.up, a)
             return Quat.angle_axis(180.0, axis)
-        c = Vec3.cross(a, b)
-        return Quat(c.x, c.y, c.z, 1.0 + dot).normalized
+        cx = a.y * b.z - a.z * b.y
+        cy = a.z * b.x - a.x * b.z
+        cz = a.x * b.y - a.y * b.x
+        cw = 1.0 + dot
+        m = math.sqrt(cx * cx + cy * cy + cz * cz + cw * cw)
+        if m < 1e-5:
+            return _quat(0.0, 0.0, 0.0, 1.0)
+        return _quat(cx / m, cy / m, cz / m, cw / m)
 
     @staticmethod
     def slerp(a: "Quat", b: "Quat", t: float) -> "Quat":
@@ -593,7 +774,7 @@ class Quat:
     Angle = angle
 
 
-Quat.identity = Quat(0.0, 0.0, 0.0, 1.0)
+_set_class_const(Quat, "identity", Quat(0.0, 0.0, 0.0, 1.0))
 
 
 def compute_minimal_rotation_frame(
@@ -852,6 +1033,8 @@ class TrTransform:
     Lerp = lerp
 
     def __mul__(self, other):
+        if not isinstance(self, TrTransform):
+            return NotImplemented
         if isinstance(other, TrTransform):
             return TrTransform(
                 self.rotation * (self.scale * other.translation) + self.translation,
@@ -960,7 +1143,7 @@ class TrTransform:
         return hash((self.translation, self.rotation, self.scale))
 
 
-TrTransform.identity = TrTransform(Vec3.zero, Quat.identity, 1.0)
+_set_class_const(TrTransform, "identity", TrTransform(Vec3.zero, Quat.identity, 1.0))
 
 
 def decompose_matrix4x4(m: Mat4):
@@ -1033,22 +1216,26 @@ class Color:
         )
 
 
-Color.white = Color(1.0, 1.0, 1.0, 1.0)
-Color.black = Color(0.0, 0.0, 0.0, 1.0)
-Color.blue = Color(0.0, 0.0, 1.0, 1.0)
-Color.red = Color(1.0, 0.0, 0.0, 1.0)
-Color.green = Color(0.0, 1.0, 0.0, 1.0)
-Color.clear = Color(0.0, 0.0, 0.0, 0.0)
+_set_class_const(Color, "white", Color(1.0, 1.0, 1.0, 1.0))
+_set_class_const(Color, "black", Color(0.0, 0.0, 0.0, 1.0))
+_set_class_const(Color, "blue", Color(0.0, 0.0, 1.0, 1.0))
+_set_class_const(Color, "red", Color(1.0, 0.0, 0.0, 1.0))
+_set_class_const(Color, "green", Color(0.0, 1.0, 0.0, 1.0))
+_set_class_const(Color, "clear", Color(0.0, 0.0, 0.0, 0.0))
 
 
 class Color32:
     __slots__ = ("r", "g", "b", "a")
 
     def __init__(self, r: int = 0, g: int = 0, b: int = 0, a: int = 255):
-        self.r = int(clamp(r, 0, 255))
-        self.g = int(clamp(g, 0, 255))
-        self.b = int(clamp(b, 0, 255))
-        self.a = int(clamp(a, 0, 255))
+        r = int(r)
+        g = int(g)
+        b = int(b)
+        a = int(a)
+        self.r = 0 if r < 0 else (255 if r > 255 else r)
+        self.g = 0 if g < 0 else (255 if g > 255 else g)
+        self.b = 0 if b < 0 else (255 if b > 255 else b)
+        self.a = 0 if a < 0 else (255 if a > 255 else a)
 
     def __repr__(self) -> str:
         return f"Color32({self.r}, {self.g}, {self.b}, {self.a})"
@@ -1078,10 +1265,10 @@ class Color32:
         return c.to_color32()
 
 
-Color32.white = Color32(255, 255, 255, 255)
-Color32.black = Color32(0, 0, 0, 255)
-Color32.blue = Color32(0, 0, 255, 255)
-Color32.clear = Color32(0, 0, 0, 0)
+_set_class_const(Color32, "white", Color32(255, 255, 255, 255))
+_set_class_const(Color32, "black", Color32(0, 0, 0, 255))
+_set_class_const(Color32, "blue", Color32(0, 0, 255, 255))
+_set_class_const(Color32, "clear", Color32(0, 0, 0, 0))
 
 
 class HSLColor:

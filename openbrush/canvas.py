@@ -127,23 +127,25 @@ class Pointer:
     begin_line_from_memory = BeginLineFromMemory
 
     def UpdateLineFromStroke(self, stroke: Any):
-        scale = self.m_CurrentLine.StrokeScale
+        line = self.m_CurrentLine
+        scale = line.StrokeScale
         drop = getattr(stroke, "m_ControlPointsToDrop", None)
+        drop_len = len(drop) if drop is not None else 0
+        has_sketch_time = (
+            hasattr(line, "m_CurrentSketchTimeSeconds")
+            and not getattr(line, "_sketch_time_explicit", False)
+        )
+        update_pos = line.UpdatePosition_LS
         for i, cp in enumerate(stroke.m_ControlPoints):
-            if drop is not None and i < len(drop) and drop[i]:
+            if drop_len and i < drop_len and drop[i]:
                 continue
             # Deterministic replay clock: GeometryBrush timestamps come from
             # the control point timestamp unless the caller explicitly set a
             # sketch time with GeometryBrush.SetSketchTime().
-            if (
-                hasattr(self.m_CurrentLine, "m_CurrentSketchTimeSeconds")
-                and not getattr(self.m_CurrentLine, "_sketch_time_explicit", False)
-            ):
-                self.m_CurrentLine.m_CurrentSketchTimeSeconds = (
-                    float(cp.m_TimestampMs) * 0.001
-                )
-            self.m_CurrentLine.UpdatePosition_LS(
-                TrTransform.TRS(cp.m_Pos, cp.m_Orient, scale),
+            if has_sketch_time:
+                line.m_CurrentSketchTimeSeconds = float(cp.m_TimestampMs) * 0.001
+            update_pos(
+                TrTransform(cp.m_Pos, cp.m_Orient, scale),
                 cp.m_Pressure,
             )
 
@@ -164,8 +166,16 @@ class Pointer:
         if line is None:
             return None
 
+        from .brushes.geometry_brush import GeometryBrush
+
         self.UpdateLineFromStroke(stroke)
-        self.m_CurrentLine.ApplyChangesToVisuals()
+        if (
+            isinstance(self.m_CurrentLine, GeometryBrush)
+            and type(self.m_CurrentLine).ApplyChangesToVisuals is GeometryBrush.ApplyChangesToVisuals
+        ):
+            self.m_CurrentLine._flush_pending_control_points()
+        else:
+            self.m_CurrentLine.ApplyChangesToVisuals()
         mesh = self.m_CurrentLine.FinalizeSolitaryBrush()
 
         brush = self.m_CurrentLine

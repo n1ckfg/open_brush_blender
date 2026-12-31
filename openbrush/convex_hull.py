@@ -8,6 +8,7 @@ pure-Python evaluation.
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Set, Tuple
@@ -15,6 +16,20 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 import numpy as np
 
 from .math3d import Vec3
+
+try:
+    import cython
+    _CYTHON_COMPILED = cython.compiled
+except ImportError:
+    _CYTHON_COMPILED = False
+
+try:
+    from ._cy_accel import convex_hull_3d_cy as _convex_hull_3d_cy
+except ImportError:
+    _convex_hull_3d_cy = None
+
+_DEFAULT_NUMPY_MIN_WORK = 256
+_USE_CY_HULL = True
 
 
 @dataclass
@@ -73,38 +88,145 @@ def _make_outward_face(
     p0 = verts[i0].position
     p1 = verts[i1].position
     p2 = verts[i2].position
-    cross = Vec3.cross(p1 - p0, p2 - p0)
-    length = cross.magnitude
+    dx1 = p1.x - p0.x
+    dy1 = p1.y - p0.y
+    dz1 = p1.z - p0.z
+    dx2 = p2.x - p0.x
+    dy2 = p2.y - p0.y
+    dz2 = p2.z - p0.z
+    cx = dy1 * dz2 - dz1 * dy2
+    cy = dz1 * dx2 - dx1 * dz2
+    cz = dx1 * dy2 - dy1 * dx2
+    length = math.sqrt(cx * cx + cy * cy + cz * cz)
     if length <= 1e-18:
         return None
-    normal = cross / length
-    if _signed_distance(normal, p0, interior_centroid) > 0.0:
+    nx = cx / length
+    ny = cy / length
+    nz = cz / length
+    if (
+        nx * (interior_centroid.x - p0.x)
+        + ny * (interior_centroid.y - p0.y)
+        + nz * (interior_centroid.z - p0.z)
+        > 0.0
+    ):
         i1, i2 = i2, i1
-        normal = -normal
-    return (i0, i1, i2), normal
+        nx = -nx
+        ny = -ny
+        nz = -nz
+    return (i0, i1, i2), Vec3(nx, ny, nz)
 
 
 _NUMPY_MIN_WORK = 256  # points x faces below which plain Python is faster
 
 
+def _np_farthest_face_cy(points, normals, origins, fids, point_ids, tol):
+    n_fids = len(fids)
+    out = []
+    for vi in point_ids:
+        px = points[vi, 0]
+        py = points[vi, 1]
+        pz = points[vi, 2]
+        best = -1
+        best_d = tol
+        for k in range(n_fids):
+            fid = fids[k]
+            d = (
+                normals[fid, 0] * (px - origins[fid, 0])
+                + normals[fid, 1] * (py - origins[fid, 1])
+                + normals[fid, 2] * (pz - origins[fid, 2])
+            )
+            if d > best_d:
+                best = k
+                best_d = d
+        out.append(best)
+    return out
+
+
+def _np_farthest_point_cy(points, normals, origins, fid, point_ids, tol):
+    nx = normals[fid, 0]
+    ny = normals[fid, 1]
+    nz = normals[fid, 2]
+    ox = origins[fid, 0]
+    oy = origins[fid, 1]
+    oz = origins[fid, 2]
+    best = -1
+    best_d = tol
+    k = 0
+    for vi in point_ids:
+        d = (
+            nx * (points[vi, 0] - ox)
+            + ny * (points[vi, 1] - oy)
+            + nz * (points[vi, 2] - oz)
+        )
+        if d > best_d:
+            best = k
+            best_d = d
+        k += 1
+    return best
+
+
+def _np_visible_from_cy(points, normals, origins, alive, vi, tol):
+    px = points[vi, 0]
+    py = points[vi, 1]
+    pz = points[vi, 2]
+    n_alive = alive.shape[0]
+    out = []
+    for fid in range(n_alive):
+        if alive[fid]:
+            d = (
+                normals[fid, 0] * (px - origins[fid, 0])
+                + normals[fid, 1] * (py - origins[fid, 1])
+                + normals[fid, 2] * (pz - origins[fid, 2])
+            )
+            if d > tol:
+                out.append(fid)
+    return out
+
+
 class _FaceTable:
     """Face normals and first-vertex positions, indexed by face id.
 
-    Kept both as Python tuples and as NumPy rows: small queries (the many
-    10-point hulls of ConcaveHullBrush) run in Python, large ones in NumPy.
-    Both evaluate ``n.x * (p.x - o.x) + n.y * (p.y - o.y) + n.z * (p.z - o.z)``,
+    Kept as Python tuples, with NumPy arrays allocated lazily only when a query
+    reaches ``_NUMPY_MIN_WORK``: small queries (the many 10-point hulls of
+    ConcaveHullBrush) run in Python without paying NumPy setup cost, and large
+    ones run in NumPy. Both evaluate
+    ``n.x * (p.x - o.x) + n.y * (p.y - o.y) + n.z * (p.z - o.z)``,
     the operations of ``Vec3.dot(normal, p - v0)``, so they agree exactly.
     """
 
     def __init__(self, vertices: Sequence[HullVertex], capacity: int = 64):
         self.py_points = [(v.position.x, v.position.y, v.position.z) for v in vertices]
-        self.points = np.array(self.py_points, dtype=np.float64).reshape(-1, 3)
         self.py_faces: Dict[int, Tuple[Tuple[float, float, float], Tuple[float, float, float]]] = {}
-        self.normals = np.zeros((capacity, 3), dtype=np.float64)
-        self.origins = np.zeros((capacity, 3), dtype=np.float64)
-        self.alive = np.zeros(capacity, dtype=bool)
+        self._capacity = capacity
+        self._np_ready = False
+        self.points: Optional[np.ndarray] = None
+        self.normals: Optional[np.ndarray] = None
+        self.origins: Optional[np.ndarray] = None
+        self.alive: Optional[np.ndarray] = None
+
+    def _ensure_np(self) -> None:
+        if self._np_ready:
+            return
+        self.points = np.array(self.py_points, dtype=np.float64).reshape(-1, 3)
+        cap = max(self._capacity, (max(self.py_faces) + 1) if self.py_faces else 0)
+        normals = np.zeros((cap, 3), dtype=np.float64)
+        origins = np.zeros((cap, 3), dtype=np.float64)
+        alive = np.zeros(cap, dtype=bool)
+        for fid, (n, o) in self.py_faces.items():
+            normals[fid] = n
+            origins[fid] = o
+            alive[fid] = True
+        self.normals = normals
+        self.origins = origins
+        self.alive = alive
+        self._np_ready = True
 
     def add(self, fid: int, tri: Tuple[int, int, int], normal: Vec3) -> None:
+        n = (normal.x, normal.y, normal.z)
+        o = self.py_points[tri[0]]
+        self.py_faces[fid] = (n, o)
+        if not self._np_ready:
+            return
         if fid >= len(self.alive):
             grow = max(fid + 1, 2 * len(self.alive))
             for name in ("normals", "origins"):
@@ -114,16 +236,14 @@ class _FaceTable:
             alive = np.zeros(grow, dtype=bool)
             alive[: len(self.alive)] = self.alive
             self.alive = alive
-        n = (normal.x, normal.y, normal.z)
-        o = self.py_points[tri[0]]
-        self.py_faces[fid] = (n, o)
         self.normals[fid] = n
         self.origins[fid] = o
         self.alive[fid] = True
 
     def remove(self, fid: int) -> None:
         del self.py_faces[fid]
-        self.alive[fid] = False
+        if self._np_ready:
+            self.alive[fid] = False
 
     def _np_distances(self, fids, point_ids) -> np.ndarray:
         n = self.normals[fids]
@@ -143,15 +263,24 @@ class _FaceTable:
     def farthest_face(self, fids: Sequence[int], point_ids: Sequence[int], tol: float) -> List[int]:
         """For each point, the position in ``fids`` of the first face it is farthest outside of, or -1."""
         if len(fids) * len(point_ids) < _NUMPY_MIN_WORK:
+            py_points = self.py_points
+            py_faces = self.py_faces
+            face_rows = [py_faces[fid] for fid in fids]
             out = []
             for vi in point_ids:
+                px, py, pz = py_points[vi]
                 best, best_d = -1, tol
-                for k, fid in enumerate(fids):
-                    d = self._py_distance(fid, vi)
+                for k, ((nx, ny, nz), (ox, oy, oz)) in enumerate(face_rows):
+                    d = nx * (px - ox) + ny * (py - oy) + nz * (pz - oz)
                     if d > best_d:
                         best, best_d = k, d
                 out.append(best)
             return out
+        self._ensure_np()
+        if _CYTHON_COMPILED:
+            return _np_farthest_face_cy(
+                self.points, self.normals, self.origins, fids, point_ids, tol
+            )
         d = self._np_distances(np.asarray(fids), np.asarray(point_ids))
         best = d.argmax(axis=1)  # first maximum, like a strict ``>`` scan
         hit = d[np.arange(len(point_ids)), best] > tol
@@ -160,12 +289,20 @@ class _FaceTable:
     def farthest_point(self, fid: int, point_ids: Sequence[int], tol: float) -> int:
         """Position in ``point_ids`` of the first point farthest outside face ``fid``, or -1."""
         if len(point_ids) < _NUMPY_MIN_WORK:
+            py_points = self.py_points
+            (nx, ny, nz), (ox, oy, oz) = self.py_faces[fid]
             best, best_d = -1, tol
             for k, vi in enumerate(point_ids):
-                d = self._py_distance(fid, vi)
+                px, py, pz = py_points[vi]
+                d = nx * (px - ox) + ny * (py - oy) + nz * (pz - oz)
                 if d > best_d:
                     best, best_d = k, d
             return best
+        self._ensure_np()
+        if _CYTHON_COMPILED:
+            return _np_farthest_point_cy(
+                self.points, self.normals, self.origins, fid, point_ids, tol
+            )
         d = self._np_distances([fid], point_ids)[:, 0]
         k = int(d.argmax())
         return k if d[k] > tol else -1
@@ -173,7 +310,22 @@ class _FaceTable:
     def visible_from(self, vi: int, tol: float) -> List[int]:
         """Live faces that point ``vi`` is more than ``tol`` outside of, in increasing id order."""
         if len(self.py_faces) < _NUMPY_MIN_WORK:
-            return [fid for fid in self.py_faces if self._py_distance(fid, vi) > tol]
+            px, py, pz = self.py_points[vi]
+            return [
+                fid
+                for fid, ((nx, ny, nz), (ox, oy, oz)) in self.py_faces.items()
+                if nx * (px - ox) + ny * (py - oy) + nz * (pz - oz) > tol
+            ]
+        self._ensure_np()
+        if _CYTHON_COMPILED:
+            return _np_visible_from_cy(
+                self.points,
+                self.normals,
+                self.origins,
+                self.alive.view(np.uint8),
+                vi,
+                tol,
+            )
         live = np.flatnonzero(self.alive)
         return live[self._np_distances(live, [vi])[0] > tol].tolist()
 
@@ -202,16 +354,26 @@ def _order_horizon(edges: Sequence[Tuple[int, int]]) -> List[Tuple[int, int]]:
         adj.setdefault(e[0], []).append(e)
     ordered: List[Tuple[int, int]] = []
     remaining = set(edges)
+    scan = 0
+    n_edges = len(edges)
     while remaining:
-        start = next(e for e in edges if e in remaining)
-        cur = start
+        while scan < n_edges and edges[scan] not in remaining:
+            scan += 1
+        if scan >= n_edges:
+            break
+        cur = edges[scan]
+        scan += 1
         while cur in remaining:
             remaining.remove(cur)
             ordered.append(cur)
-            nxt_list = [e for e in adj.get(cur[1], ()) if e in remaining]
-            if not nxt_list:
+            nxt = None
+            for e in adj.get(cur[1], ()):
+                if e in remaining:
+                    nxt = e
+                    break
+            if nxt is None:
                 break
-            cur = nxt_list[0]
+            cur = nxt
     return ordered
 
 
@@ -227,6 +389,14 @@ def convex_hull_3d(
     n = len(vertices)
     if n < 4:
         return None
+    if (
+        _convex_hull_3d_cy is not None
+        and _USE_CY_HULL
+        and _NUMPY_MIN_WORK == _DEFAULT_NUMPY_MIN_WORK
+    ):
+        return _convex_hull_3d_cy(
+            vertices, plane_distance_tolerance, HullFace, ConvexHull3D
+        )
     tol = max(float(plane_distance_tolerance), 1e-12)
 
     # Deduplicate exact-coincident positions deterministically (keep first index).

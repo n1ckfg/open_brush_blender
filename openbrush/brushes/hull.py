@@ -307,15 +307,16 @@ class HullBrush(GeometryBrush):
     def AppendVert(self, k: Knot, v: Vec3, n: Vec3) -> None:
         uv = Vec3(0.0, 0.0, self.m_BaseSize_PS)
         geom = self.m_geometry
+        col = self.m_Color
         geom.m_Vertices.append(v)
         geom.m_Normals.append(n)
-        geom.m_Colors.append(Color32(self.m_Color.r, self.m_Color.g, self.m_Color.b, self.m_Color.a))
+        geom.m_Colors.append(col)
         geom.m_Texcoord0.v3.append(uv)
         k.nVert += 1
         if self.m_bDoubleSided:
             geom.m_Vertices.append(v)
             geom.m_Normals.append(-n)
-            geom.m_Colors.append(Color32(self.m_Color.r, self.m_Color.g, self.m_Color.b, self.m_Color.a))
+            geom.m_Colors.append(col)
             geom.m_Texcoord0.v3.append(uv)
             k.nVert += 1
 
@@ -587,18 +588,15 @@ class ConcaveHullBrush(GeometryBrush):
 
     def AppendVert(self, k: Knot, v: Vec3, n: Vec3) -> None:
         geom = self.m_geometry
+        col = self.m_Color
         geom.m_Vertices.append(v)
         geom.m_Normals.append(n)
-        geom.m_Colors.append(
-            Color32(self.m_Color.r, self.m_Color.g, self.m_Color.b, self.m_Color.a)
-        )
+        geom.m_Colors.append(col)
         k.nVert += 1
         if self.m_bDoubleSided:
             geom.m_Vertices.append(v)
             geom.m_Normals.append(-n)
-            geom.m_Colors.append(
-                Color32(self.m_Color.r, self.m_Color.g, self.m_Color.b, self.m_Color.a)
-            )
+            geom.m_Colors.append(col)
             k.nVert += 1
 
     def AppendTri(self, k: Knot, vp0: int, vp1: int, vp2: int) -> None:
