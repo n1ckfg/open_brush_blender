@@ -8,9 +8,22 @@ import struct
 from .math3d import Quat, Vec2, Vec3
 
 
+try:
+    import cython
+    _CYTHON_COMPILED = cython.compiled
+except ImportError:
+    _CYTHON_COMPILED = False
+
+_F32_STRUCT = struct.Struct("<f")
+_pack_f32 = _F32_STRUCT.pack
+_unpack_f32 = _F32_STRUCT.unpack
+
+
 def _f32(x: float) -> float:
     """Round a Python float through IEEE-754 binary32 like C# float."""
-    return struct.unpack("<f", struct.pack("<f", float(x)))[0]
+    if _CYTHON_COMPILED:
+        return _c_f32(x)
+    return _unpack_f32(_pack_f32(x))[0]
 
 
 _TWO_TO_NEGATIVE_24 = _f32(2.0 ** -24)
@@ -43,7 +56,10 @@ class StatelessRng:
         s = self._seed
         return s - 0x100000000 if s >= 0x80000000 else s
 
-    Seed = seed
+    @property
+    def Seed(self) -> int:
+        s = self._seed
+        return s - 0x100000000 if s >= 0x80000000 else s
 
     @staticmethod
     def _lowbias32(x: int) -> int:

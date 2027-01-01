@@ -134,14 +134,21 @@ class BrushDescriptor:
         self.m_StoreWidthInTexcoord0Z: bool = self.store_width_in_texcoord0z
 
         # Normalize all known Vector2 fields.
-        for key in (
+        _vec2_keys = (
             "m_BrushSizeRange",
             "m_PressureSizeRange",
             "m_PressureOpacityRange",
             "m_SizeRatio",
-        ):
+        )
+        for key in _vec2_keys:
             default = self._DEFAULTS[key]
             setattr(self, key, _vec2(raw.get(key, default), default))
+
+        # Populate remaining default fields directly to avoid __getattr__ in hot loops.
+        for key, default in self._DEFAULTS.items():
+            if key in _vec2_keys:
+                continue
+            setattr(self, key, raw[key] if key in raw else default)
 
         # Unity identity aliases used by brush code.
         self.m_Guid = self.brush_guid

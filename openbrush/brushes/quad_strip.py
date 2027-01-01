@@ -7,10 +7,24 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 
-from ..geometry_pool import MeshData, Semantic, TexcoordInfo, VertexLayout
+from ..geometry_pool import (
+    MeshData,
+    Semantic,
+    TexcoordInfo,
+    VertexLayout,
+    _pack_color32,
+    _pack_vec2,
+    _pack_vec3,
+    _pack_vec4,
+)
 from ..math3d import Color, Color32, HSLColor, Quat, TrTransform, Vec2, Vec3, Vec4, lerp
 from .base import BaseBrushScript, METERS_TO_UNITS, UNITS_TO_METERS
 from .master_brush import MasterBrush
+
+try:
+    from .._cy_accel import quad_strip_append_leading_quad_cy as _qs_append_cy
+except ImportError:
+    _qs_append_cy = None
 
 
 class QuadStripBrush(BaseBrushScript):
@@ -30,6 +44,7 @@ class QuadStripBrush(BaseBrushScript):
     kSolidMinLengthMeters_PS = 0.0015
     kMinimumMoveLengthMeters_PS = 5e-4
     kSolidAspectRatio = 0.2
+    _track_vertices: bool = False
 
     def __init__(self, b_can_batch: bool = True):
         super().__init__(b_can_batch=b_can_batch)
@@ -47,6 +62,7 @@ class QuadStripBrush(BaseBrushScript):
         self.m_InitialQuadIndex = 0
         self.m_AllowStripBreak = True
         self.m_LeadingSegmentInitialQuadIndex: Optional[int] = None
+        self._backface_color_cache: Optional[Tuple[Tuple[Color32, float], Color32]] = None
         self.mesh_data: Optional[MeshData] = None
 
     # ------------------------------------------------------------------
@@ -103,10 +119,11 @@ class QuadStripBrush(BaseBrushScript):
 
     def InitBrush(self, desc, localPointerXf: TrTransform):
         super().InitBrush(desc, localPointerXf)
-        self.m_Geometry = MasterBrush()
+        self.m_Geometry = MasterBrush(track_vertices=self._track_vertices)
         self.m_Geometry.VertexLayout = self.GetVertexLayout(desc)
         self.m_LastQuadRight = Vec3.zero
         self.m_NumQuads = self.m_Geometry.NumVerts // 6
+        self._backface_color_cache = None
 
     init_brush = InitBrush
 
@@ -139,37 +156,15 @@ class QuadStripBrush(BaseBrushScript):
             n = 0
         n_tris = n  # identity indices, one index per vertex
 
-        def pack_vec3(values):
-            if n == 0:
-                return np.zeros((0, 3), dtype=np.float32)
-            return np.array([(v.x, v.y, v.z) for v in values[:n]], dtype=np.float32)
-
-        def pack_vec4(values):
-            if n == 0:
-                return np.zeros((0, 4), dtype=np.float32)
-            return np.array(
-                [(v.x, v.y, v.z, v.w) for v in values[:n]], dtype=np.float32
-            )
-
         layout = geom.VertexLayout or self.GetVertexLayout(self.m_Desc)
-        vertices = pack_vec3(geom.m_Vertices)
-        normals = pack_vec3(geom.m_Normals)
+        vertices = _pack_vec3(geom.m_Vertices, 0, n)
+        normals = _pack_vec3(geom.m_Normals, 0, n)
         if layout.texcoord0.size == 3:
-            uv0 = pack_vec3(geom.m_UVWs)
+            uv0 = _pack_vec3(geom.m_UVWs, 0, n)
         else:
-            if n == 0:
-                uv0 = np.zeros((0, 2), dtype=np.float32)
-            else:
-                uv0 = np.array(
-                    [(v.x, v.y) for v in geom.m_UVs[:n]], dtype=np.float32
-                )
-        if n == 0:
-            colors = np.zeros((0, 4), dtype=np.uint8)
-        else:
-            colors = np.array(
-                [(c.r, c.g, c.b, c.a) for c in geom.m_Colors[:n]], dtype=np.uint8
-            )
-        tangents = pack_vec4(geom.m_Tangents)
+            uv0 = _pack_vec2(geom.m_UVs, 0, n)
+        colors = _pack_color32(geom.m_Colors, 0, n)
+        tangents = _pack_vec4(geom.m_Tangents, 0, n)
         tris = np.arange(n_tris, dtype=np.int32)
         if n_tris % 3 != 0:
             # In practice n is always a multiple of 6; keep shape valid regardless.
@@ -215,6 +210,53 @@ class QuadStripBrush(BaseBrushScript):
         aColors = rMasterBrush.m_Colors
 
         stride = self.Stride
+        if _qs_append_cy is not None:
+            alpha = int(max(0.0, min(1.0, opacity01)) * 255.0)
+            cColor = (
+                self.m_Color
+                if alpha == self.m_Color.a
+                else Color32(self.m_Color.r, self.m_Color.g, self.m_Color.b, alpha)
+            )
+            hue_shift = self.m_Desc.m_BackfaceHueShift
+            has_hue_shift = bool(self.m_EnableBackfaces and hue_shift != 0)
+            if has_hue_shift:
+                key = (self.m_Color, hue_shift)
+                cache = self._backface_color_cache
+                if cache is not None and cache[0] == key:
+                    backColor = cache[1]
+                else:
+                    hsl = HSLColor.from_color32(self.m_Color)
+                    hsl.hue_degrees = hsl.hue_degrees + hue_shift
+                    backColor = hsl.to_color().to_color32()
+                    self._backface_color_cache = (key, backColor)
+            else:
+                backColor = cColor
+            new_lead, earliest, need_uv = _qs_append_cy(
+                aVerts,
+                aNorms,
+                aColors,
+                self.m_LeadingQuadIndex,
+                self.m_InitialQuadIndex,
+                self.m_LastSegmentLengthSolids,
+                stride,
+                self.m_EnableBackfaces,
+                bGenerateNew,
+                cColor,
+                backColor,
+                has_hue_shift,
+                vCenter,
+                vForward,
+                vNormal,
+                vRight,
+                self.m_LastQuadCenter,
+                self.m_LastQuadForward,
+                self.m_LastQuadRight,
+            )
+            self.m_LeadingQuadIndex = new_lead
+            if need_uv >= 0:
+                self.UpdateUVsForQuad(need_uv)
+            return earliest
+
         iVertIndex = self.m_LeadingQuadIndex * 6
         self._position_quad(aVerts, iVertIndex, vCenter, vForward, vRight)
         for i in range(6):
@@ -223,7 +265,11 @@ class QuadStripBrush(BaseBrushScript):
         earliestChangedQuad = self.m_LeadingQuadIndex
 
         alpha = int(max(0.0, min(1.0, opacity01)) * 255.0)
-        cColor = Color32(self.m_Color.r, self.m_Color.g, self.m_Color.b, alpha)
+        cColor = (
+            self.m_Color
+            if alpha == self.m_Color.a
+            else Color32(self.m_Color.r, self.m_Color.g, self.m_Color.b, alpha)
+        )
         cLastColor = (
             aColors[iVertIndex - stride + 4]
             if (iVertIndex - stride >= 0)
@@ -245,13 +291,20 @@ class QuadStripBrush(BaseBrushScript):
                 aVerts, aNorms, self.m_LeadingQuadIndex, vNormal
             )
 
-            if self.m_Desc.m_BackfaceHueShift == 0:
+            hue_shift = self.m_Desc.m_BackfaceHueShift
+            if hue_shift == 0:
                 backColor = cColor
                 lastBackColor = cLastColor
             else:
-                hsl = HSLColor.from_color32(self.m_Color)
-                hsl.hue_degrees = hsl.hue_degrees + self.m_Desc.m_BackfaceHueShift
-                backColor = hsl.to_color().to_color32()
+                key = (self.m_Color, hue_shift)
+                cache = self._backface_color_cache
+                if cache is not None and cache[0] == key:
+                    backColor = cache[1]
+                else:
+                    hsl = HSLColor.from_color32(self.m_Color)
+                    hsl.hue_degrees = hsl.hue_degrees + hue_shift
+                    backColor = hsl.to_color().to_color32()
+                    self._backface_color_cache = (key, backColor)
                 lastBackColor = (
                     aColors[iCurrVertIndex - stride + 4]
                     if (iCurrVertIndex - stride >= 0)

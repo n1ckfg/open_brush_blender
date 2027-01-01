@@ -319,21 +319,23 @@ class GeometryBrush(BaseBrushScript):
         self.m_CachedNumTris = self.m_geometry.NumTriIndices
         GeometryPool.free(self.m_geometry)
         self.m_geometry = None
-        mesh.recalculate_bounds()
         self.mesh_data = mesh
         return mesh
 
     finalize_solitary_brush = FinalizeSolitaryBrush
 
-    def ApplyChangesToVisuals(self):
+    def _flush_pending_control_points(self) -> bool:
         if self.m_geometry is None or not self.m_geometry.verify_sizes():
-            return
+            return False
         if self.m_FirstChangedControlPoint is not None:
             self.ControlPointsChanged(self.m_FirstChangedControlPoint)
             self.m_FirstChangedControlPoint = None
-        mesh = self.m_geometry.to_mesh_data()
-        mesh.recalculate_bounds()
-        self.mesh_data = mesh
+        return True
+
+    def ApplyChangesToVisuals(self):
+        if not self._flush_pending_control_points():
+            return
+        self.mesh_data = self.m_geometry.to_mesh_data()
 
     apply_changes_to_visuals = ApplyChangesToVisuals
 
@@ -419,7 +421,7 @@ class GeometryBrush(BaseBrushScript):
             alpha_byte = 0
         elif alpha_byte > 255:
             alpha_byte = 255
-        col = Color32(c.r, c.g, c.b, alpha_byte)
+        col = c if alpha_byte == c.a else Color32(c.r, c.g, c.b, alpha_byte)
         i = iVert + vp * self.NS
         geom = self.m_geometry
         geom.m_Vertices[i] = v
@@ -464,10 +466,20 @@ class GeometryBrush(BaseBrushScript):
         i = iVert + vp * self.NS
         geom = self.m_geometry
         normal = geom.m_Normals[i]
-        ortho = (tangent - Vec3.dot(tangent, normal) * normal).normalized
-        geom.m_Tangents[i] = Vec4(ortho.x, ortho.y, ortho.z, w)
+        dot = tangent.x * normal.x + tangent.y * normal.y + tangent.z * normal.z
+        ox = tangent.x - dot * normal.x
+        oy = tangent.y - dot * normal.y
+        oz = tangent.z - dot * normal.z
+        m = math.sqrt(ox * ox + oy * oy + oz * oz)
+        if m > 1e-5:
+            ox /= m
+            oy /= m
+            oz /= m
+        else:
+            ox = oy = oz = 0.0
+        geom.m_Tangents[i] = Vec4(ox, oy, oz, w)
         if self.m_bDoubleSided:
-            geom.m_Tangents[i + 1] = Vec4(ortho.x, ortho.y, ortho.z, -w)
+            geom.m_Tangents[i + 1] = Vec4(ox, oy, oz, -w)
 
     set_tangent = SetTangent
 

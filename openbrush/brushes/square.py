@@ -10,6 +10,8 @@ from ..math3d import Color, Color32, DEG2RAD, Quat, RAD2DEG, TrTransform, Vec2, 
 from .base import METERS_TO_UNITS
 from .geometry_brush import GeometryBrush, Knot
 
+_HALF_UV = Vec2(0.5, 0.5)
+
 
 class SquareBrush(GeometryBrush):
     """Port of Assets/Scripts/Brushes/SquareBrush.cs."""
@@ -46,6 +48,7 @@ class SquareBrush(GeometryBrush):
             upper_bound_verts_per_knot=8,
             b_double_sided=False,
         )
+        self._opaque_color_cache = None
 
     def InitBrush(self, desc, localPointerXf: TrTransform):
         super().InitBrush(desc, localPointerXf)
@@ -215,10 +218,20 @@ class SquareBrush(GeometryBrush):
     def MySetVert(self, iVert: int, vp: int, v: Vec3, n: Vec3) -> None:
         i = iVert + vp * self.NS
         geom = self.m_geometry
+        c = self.m_Color
+        if c.a == 255:
+            color = c
+        else:
+            cache = self._opaque_color_cache
+            if cache is not None and cache[0] is c:
+                color = cache[1]
+            else:
+                color = Color32(c.r, c.g, c.b, 255)
+                self._opaque_color_cache = (c, color)
         geom.m_Vertices[i] = v
         geom.m_Normals[i] = n
-        geom.m_Colors[i] = Color32(self.m_Color.r, self.m_Color.g, self.m_Color.b, 255)
-        geom.m_Texcoord0.v2[i] = Vec2(0.5, 0.5)
+        geom.m_Colors[i] = color
+        geom.m_Texcoord0.v2[i] = _HALF_UV
 
 
 class _Square3DGeometryBasis:
@@ -564,14 +577,13 @@ class Square3DPrintBrush(GeometryBrush):
     def AppendVertSquare(self, k: Knot, v: Vec3, c: Color32) -> None:
         i = k.iVert + k.nVert
         k.nVert += 1
-        col = Color32(c.r, c.g, c.b, c.a)
         geom = self.m_geometry
         if i == len(geom.m_Vertices):
             geom.m_Vertices.append(v)
-            geom.m_Colors.append(col)
+            geom.m_Colors.append(c)
         else:
             geom.m_Vertices[i] = v
-            geom.m_Colors[i] = col
+            geom.m_Colors[i] = c
 
     def AppendTri(self, k: Knot, t0: int, t1: int, t2: int) -> None:
         i = (k.iTri + k.nTri) * 3
@@ -629,6 +641,7 @@ class PrintableBrush(GeometryBrush):
             b_double_sided=False,
         )
         self.m_UseEnvelope: bool = False
+        self._opaque_color_cache = None
 
     def InitBrush(self, desc, localPointerXf: TrTransform):
         super().InitBrush(desc, localPointerXf)
@@ -817,10 +830,20 @@ class PrintableBrush(GeometryBrush):
     def MySetVert(self, iVert: int, vp: int, v: Vec3, n: Vec3) -> None:
         i = iVert + vp * self.NS
         geom = self.m_geometry
+        c = self.m_Color
+        if c.a == 255:
+            color = c
+        else:
+            cache = self._opaque_color_cache
+            if cache is not None and cache[0] is c:
+                color = cache[1]
+            else:
+                color = Color32(c.r, c.g, c.b, 255)
+                self._opaque_color_cache = (c, color)
         geom.m_Vertices[i] = v
         geom.m_Normals[i] = n
-        geom.m_Colors[i] = Color32(self.m_Color.r, self.m_Color.g, self.m_Color.b, 255)
-        geom.m_Texcoord0.v2[i] = Vec2(0.5, 0.5)
+        geom.m_Colors[i] = color
+        geom.m_Texcoord0.v2[i] = _HALF_UV
 
 
 __all__ = ["SquareBrush", "Square3DPrintBrush", "PrintableBrush"]

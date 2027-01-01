@@ -2,12 +2,12 @@
 # Copyright (c) 2026 Nick Fox-Gieg -- GNU GPL v3 or later (see LICENSE.txt)
 
 bl_info = {
-    "name": "Open Brush Render Engine",
+    "name": "Open Brush Render Engine (dev)",
     "author": "Nick Fox-Gieg",
     "version": (0, 1, 0),
     "blender": (4, 2, 0),
     "location": "Render Properties > Render Engine > Open Brush",
-    "description": "Renders Blender scenes with Open Brush deterministic stroke geometry and WGSL shaders via wgpu",
+    "description": "Renders Blender scenes with Open Brush stroke geometry and WGSL shaders via wgpu",
     "category": "Render",
 }
 
